@@ -8,17 +8,47 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16-alpine
+        env:
+          POSTGRES_USER: clusterpilot
+          POSTGRES_PASSWORD: clusterpilot
+          POSTGRES_DB: clusterpilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clusterpilot -d clusterpilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://clusterpilot:clusterpilot@localhost:5432/clusterpilot
+      JWT_SECRET: ci-secret-that-is-at-least-32-bytes-long
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: admin
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: astral-sh/setup-uv@v3
         with:
           version: "latest"
-      - name: Install deps
+
+      - name: Install dependencies
         working-directory: backend
         run: uv sync
+
+      - name: Run migrations
+        working-directory: backend
+        run: uv run alembic upgrade head
+
       - name: Lint
         working-directory: backend
         run: uv run ruff check .
+
       - name: Test
         working-directory: backend
         run: uv run pytest -q
