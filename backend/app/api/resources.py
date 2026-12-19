@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core.deps import check_namespace_access, get_current_user
+from app.db.models import User
 from app.k8s.client import get_core_v1, get_dynamic_client
 from app.k8s.discovery import list_kinds as _list_kinds
 
@@ -7,7 +9,7 @@ router = APIRouter(prefix="/api/resources", tags=["resources"])
 
 
 @router.get("")
-def list_kinds() -> list[dict]:
+def list_kinds(user: User = Depends(get_current_user)) -> list[dict]:
     return _list_kinds(get_dynamic_client())
 
 
@@ -30,10 +32,12 @@ def list_objects(
     namespace: str | None = Query(default=None),
     label_selector: str | None = Query(default=None),
     field_selector: str | None = Query(default=None),
+    user: User = Depends(get_current_user),
 ) -> dict:
     resource = _resolve(kind)
     if resource.namespaced and not namespace:
         namespace = "default"
+    check_namespace_access(user, namespace if resource.namespaced else None)
     kwargs: dict[str, str] = {}
     if resource.namespaced:
         kwargs["namespace"] = namespace  # type: ignore[assignment]
@@ -54,8 +58,14 @@ def list_objects(
 
 
 @router.get("/{kind}/{namespace}/{name}")
-def get_object(kind: str, namespace: str, name: str) -> dict:
+def get_object(
+    kind: str,
+    namespace: str,
+    name: str,
+    user: User = Depends(get_current_user),
+) -> dict:
     resource = _resolve(kind)
+    check_namespace_access(user, namespace if resource.namespaced else None)
     try:
         if resource.namespaced:
             obj = resource.get(name=name, namespace=namespace)
@@ -69,7 +79,13 @@ def get_object(kind: str, namespace: str, name: str) -> dict:
 
 
 @router.get("/{kind}/{namespace}/{name}/events")
-def get_object_events(kind: str, namespace: str, name: str) -> list[dict]:
+def get_object_events(
+    kind: str,
+    namespace: str,
+    name: str,
+    user: User = Depends(get_current_user),
+) -> list[dict]:
+    check_namespace_access(user, namespace)
     core = get_core_v1()
     try:
         events = core.list_namespaced_event(

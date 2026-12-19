@@ -1,9 +1,11 @@
 import json
 from collections.abc import Iterator
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
+from app.core.deps import check_namespace_access, get_current_user
+from app.db.models import User
 from app.k8s.client import get_dynamic_client
 
 router = APIRouter(prefix="/api/stream", tags=["stream"])
@@ -20,6 +22,7 @@ def _encode(event: dict) -> str:
 def watch_kind(
     kind: str,
     namespace: str | None = Query(default=None),
+    user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     dyn = get_dynamic_client()
     needle = kind.lower()
@@ -34,6 +37,8 @@ def watch_kind(
             break
     if resource is None:
         raise HTTPException(status_code=404, detail=f"unknown kind: {kind}")
+
+    check_namespace_access(user, namespace if resource.namespaced else None)
 
     def gen() -> Iterator[str]:
         kwargs: dict[str, str] = {}
