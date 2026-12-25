@@ -24,7 +24,7 @@ def build_cluster_context(allowed_namespaces: list[str] | None = None) -> str:
             if res is None:
                 continue
             names: list[str] = []
-            for ns in (allowed_namespaces or ["demo"]):
+            for ns in allowed_namespaces or ["demo"]:
                 if ns == "*":
                     continue
                 try:

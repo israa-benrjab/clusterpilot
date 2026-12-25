@@ -15,6 +15,7 @@ from app.db.session import get_db
 from app.k8s.client import get_core_v1
 from app.k8s.resolver import resolve_resource
 from app.safety.injection import check_prompt, wrap_untrusted
+from app.safety.redaction import redact
 from app.schemas.plans import PlanCreate, PlanOut
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -85,7 +86,7 @@ def _execute_read(tool: str, args: dict, user: User) -> dict[str, Any]:
             container=args.get("container"),
             tail_lines=args.get("tail_lines", 100),
         )
-        return {"logs": wrap_untrusted(logs)}
+        return {"logs": wrap_untrusted(redact(logs))}
 
     if tool == "get_events":
         ns = args.get("namespace", "default")
@@ -95,7 +96,7 @@ def _execute_read(tool: str, args: dict, user: User) -> dict[str, Any]:
         if args.get("involved_object"):
             kwargs["field_selector"] = f"involvedObject.name={args['involved_object']}"
         ev = core.list_namespaced_event(**kwargs)
-        return {"events": [wrap_untrusted(json.dumps(e.to_dict())) for e in ev.items]}
+        return {"events": [wrap_untrusted(redact(json.dumps(e.to_dict()))) for e in ev.items]}
 
     if tool == "explain_cluster_state":
         return {"summary": build_cluster_context(user.namespaces)}

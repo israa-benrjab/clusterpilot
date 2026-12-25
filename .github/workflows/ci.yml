@@ -52,3 +52,6 @@ jobs:
       - name: Test
         working-directory: backend
         run: uv run pytest -q
+      - name: Run evals
+        working-directory: backend
+        run: uv run python evals/run_evals.py
