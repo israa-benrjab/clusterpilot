@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.api.audit import router as audit_router
 from app.api.auth import router as auth_router
 from app.api.logs import router as logs_router
+from app.api.plans import router as plans_router
 from app.api.resources import router as resources_router
 from app.api.stream import router as stream_router
 from app.core.audit import AuditMiddleware
@@ -31,6 +32,7 @@ app.include_router(resources_router)
 app.include_router(logs_router)
 app.include_router(stream_router)
 app.include_router(audit_router)
+app.include_router(plans_router)
 
 
 @app.get("/healthz")

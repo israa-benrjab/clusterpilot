@@ -66,9 +66,7 @@ def test_get_object_namespaced(monkeypatch, client):
         kind="Deployment",
         name="deployments",
         namespaced=True,
-        get=lambda **kw: _Field(
-            {"metadata": {"name": kw["name"], "namespace": kw["namespace"]}}
-        ),
+        get=lambda **kw: _Field({"metadata": {"name": kw["name"], "namespace": kw["namespace"]}}),
     )
     monkeypatch.setattr("app.api.resources.get_dynamic_client", lambda: _dyn_with(resource))
 

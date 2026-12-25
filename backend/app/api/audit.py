@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_role
-from app.db.models import AuditEvent, User
+from app.db.models import AuditEvent, Snapshot, User
 from app.db.session import get_db
+from app.k8s.executor import undo_snapshot
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -37,9 +38,36 @@ def list_audit(
             "method": r.method,
             "path": r.path,
             "risk_tier": r.risk_tier,
+            "plan_id": r.plan_id,
             "status": r.status,
             "status_code": r.status_code,
             "error": r.error,
         }
         for r in rows
     ]
+
+
+@router.post("/{event_id}/undo")
+def undo_audit_event(
+    event_id: int,
+    user: User = Depends(require_role("admin")),
+    db: Session = Depends(get_db),
+) -> dict:
+    event = db.get(AuditEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Audit event not found")
+
+    snaps = db.scalars(select(Snapshot).where(Snapshot.audit_event_id == event_id)).all()
+    if not snaps:
+        raise HTTPException(status_code=400, detail="No snapshots to undo for this event")
+
+    undone = 0
+    for snap in snaps:
+        if snap.undone:
+            continue
+        undo_snapshot(snap)
+        snap.undone = True
+        undone += 1
+
+    db.commit()
+    return {"status": "ok", "event_id": event_id, "snapshots_undone": undone}
