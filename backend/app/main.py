@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.ai import router as ai_router
 from app.api.audit import router as audit_router
 from app.api.auth import router as auth_router
 from app.api.logs import router as logs_router
@@ -24,7 +25,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="clusterpilot", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="clusterpilot", version="0.5.0", lifespan=lifespan)
 app.add_middleware(AuditMiddleware)
 
 app.include_router(auth_router)
@@ -33,6 +34,7 @@ app.include_router(logs_router)
 app.include_router(stream_router)
 app.include_router(audit_router)
 app.include_router(plans_router)
+app.include_router(ai_router)
 
 
 @app.get("/healthz")
