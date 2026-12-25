@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.ai.context import SYSTEM_PROMPT, build_cluster_context
 from app.ai.llm_client import chat_with_tools
 from app.ai.tools import TOOL_MODELS, TOOL_SCHEMAS
+from app.ai.troubleshoot import collect_evidence, diagnose_evidence
 from app.api.plans import create_plan_record
 from app.core.deps import check_namespace_access, get_current_user
 from app.db.models import User
@@ -31,6 +32,29 @@ class AICommandResponse(BaseModel):
     plan: PlanOut | None = None
     data: dict[str, Any] | None = None
     tool: str | None = None
+
+
+class TroubleshootRequest(BaseModel):
+    kind: str = Field(default="pod", min_length=1)
+    name: str = Field(min_length=1)
+    namespace: str = Field(default="default", min_length=1)
+
+
+class SuggestedFix(BaseModel):
+    title: str
+    description: str
+    plan: PlanOut | None = None
+    blocked_reason: str | None = None
+
+
+class TroubleshootResponse(BaseModel):
+    kind: str
+    namespace: str | None
+    name: str
+    diagnosis: str
+    root_cause: str
+    evidence: dict[str, Any]
+    suggested_fixes: list[SuggestedFix]
 
 
 def _execute_read(tool: str, args: dict, user: User) -> dict[str, Any]:
@@ -161,7 +185,10 @@ def ai_command(
 
     context = build_cluster_context(user.namespaces)
     messages = [
-        {"role": "system", "content": f"{SYSTEM_PROMPT}\n\nCluster context:\n{context}"},
+        {
+            "role": "system",
+            "content": f"{SYSTEM_PROMPT}\n\nCluster context:\n{context}",
+        },
         {"role": "user", "content": body.prompt},
     ]
 
@@ -208,4 +235,121 @@ def ai_command(
         message=f"Plan created: {plan.preview.get('summary', tool_name)}",
         plan=PlanOut.model_validate(plan),
         tool=tool_name,
+    )
+
+
+@router.post("/troubleshoot", response_model=TroubleshootResponse)
+def ai_troubleshoot(
+    body: TroubleshootRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TroubleshootResponse:
+    evidence = collect_evidence(body.kind, body.name, body.namespace, user)
+    diagnosis = diagnose_evidence(evidence)
+
+    fixes: list[SuggestedFix] = []
+    for item in diagnosis.get("suggested_fixes", [])[:3]:
+        title = str(item.get("title") or "Suggested fix")
+        description = str(item.get("description") or "")
+        action = str(item.get("action") or "manual")
+
+        if action == "manual":
+            fixes.append(
+                SuggestedFix(
+                    title=title,
+                    description=description,
+                    plan=None,
+                    blocked_reason=None,
+                )
+            )
+            continue
+
+        try:
+            if action == "scale":
+                payload = PlanCreate(
+                    action="scale",
+                    kind=item.get("kind", "deployment"),
+                    namespace=item.get("namespace") or evidence["namespace"],
+                    name=item.get("name") or evidence["name"],
+                    replicas=int(item.get("replicas", 1)),
+                )
+            elif action == "rollout_restart":
+                payload = PlanCreate(
+                    action="rollout_restart",
+                    kind="deployment",
+                    namespace=item.get("namespace") or evidence["namespace"],
+                    name=item.get("name") or evidence["name"],
+                )
+            elif action == "delete":
+                payload = PlanCreate(
+                    action="delete",
+                    kind=item.get("kind", evidence["kind"]),
+                    namespace=item.get("namespace") or evidence["namespace"],
+                    name=item.get("name") or evidence["name"],
+                )
+            elif action == "patch":
+                payload = PlanCreate(
+                    action="patch",
+                    kind=item.get("kind", evidence["kind"]),
+                    namespace=item.get("namespace") or evidence["namespace"],
+                    name=item.get("name") or evidence["name"],
+                    patch=item.get("patch") or {},
+                )
+            elif action == "apply":
+                manifest = item.get("manifest") or {}
+                meta = manifest.get("metadata") or {}
+                payload = PlanCreate(
+                    action="apply",
+                    kind=manifest.get("kind", "Resource"),
+                    namespace=item.get("namespace")
+                    or meta.get("namespace")
+                    or evidence["namespace"],
+                    name=meta.get("name") or item.get("name"),
+                    manifest=manifest,
+                )
+            else:
+                fixes.append(
+                    SuggestedFix(
+                        title=title,
+                        description=description,
+                        plan=None,
+                        blocked_reason=f"Unsupported action: {action}",
+                    )
+                )
+                continue
+
+            plan = create_plan_record(payload, user, db)
+            fixes.append(
+                SuggestedFix(
+                    title=title,
+                    description=description,
+                    plan=PlanOut.model_validate(plan),
+                )
+            )
+        except HTTPException as exc:
+            fixes.append(
+                SuggestedFix(
+                    title=title,
+                    description=description,
+                    plan=None,
+                    blocked_reason=str(exc.detail),
+                )
+            )
+
+    return TroubleshootResponse(
+        kind=evidence["kind"],
+        namespace=evidence["namespace"],
+        name=body.name,
+        diagnosis=str(diagnosis.get("diagnosis") or ""),
+        root_cause=str(diagnosis.get("root_cause") or ""),
+        evidence={
+            "phase": evidence["phase"],
+            "waiting_reasons": evidence["waiting_reasons"],
+            "restarts": evidence["restarts"],
+            "owner_references": evidence["owner_references"],
+            "events": evidence["events"][:10],
+            "logs_previous": evidence["logs_previous"],
+            "logs_preview": evidence["logs"][:1000],
+        },
+        suggested_fixes=fixes,
     )
